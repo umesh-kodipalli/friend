@@ -1,0 +1,75 @@
+trigger:
+- main
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+ nodeVersion: '20.x'
+ azureSubscription: "friend-connection"
+ webAppname: "friend"
+ backendApiUrl: 'https://spring-fgftb8axg0e6a9ft.southeastasia-01.azurewebsites.net'
+ 
+stages:
+  - stage: Build
+    displayName: "Build vue app"
+    jobs:
+      - job: BuildJob
+        displayName: "Install, build and publish artifact"
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: NodeTool@0
+            displayName: "Install node.js"
+            inputs:
+              versionSpec: '$(nodeVersion)'
+            
+          - script: npm ci
+            displayName: "npm install"
+
+          - script: |
+             echo "VITE_API_BASE_URL=$(backendApiUrl)" > .env
+             npm run build
+            displayName: 'npm run build'
+            
+          - task: CopyFiles@2
+            displayName: "copy dist to staging directory"
+            inputs:
+              SourceFolder: '$(System.DefaultWorkingDirectory)/dist'
+              Contents: '**'
+              TargetFolder: '$(Build.ArtifactStagingDirectory)'
+
+          - task: PublishBuildArtifacts@1
+            displayName: "Publishing build artifacts"
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+              ArtifactName: 'drop'
+              publishLocation: 'Container'
+
+  - stage: Deploy
+    displayName: 'Deploy to Azure App Service'
+    dependsOn: Build
+    condition: succeeded()
+    jobs:
+    - job: DeployJob
+      displayName: 'Deploy Vue App'
+      pool:
+        vmImage: ubuntu-latest
+      steps:
+        - task: DownloadBuildArtifacts@1
+          displayName: 'Download build artifacts'
+          inputs:
+            buildType: 'current'
+            downloadType: 'single'
+            artifactName: 'drop'
+            downloadPath: '$(Pipeline.Workspace)'
+
+        - task: AzureWebApp@1
+          displayName: 'Deploy to Azure App Service'
+          inputs:
+            azureSubscription: '$(azureSubscription)'
+            appType: 'webAppLinux'
+            appName: '$(webAppname)'
+            package: '$(Pipeline.Workspace)/drop'
+            runtimeStack: 'NODE|20-lts'
+            startUpCommand: 'pm2 serve /home/site/wwwroot --no-daemon --spa'
